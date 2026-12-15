@@ -68,7 +68,7 @@ def _basilisp_bytecode(
             source_size,
             version_str,
         ) + marshal.dumps(code)
-    except struct.error as e:
+    except (struct.error, TypeError) as e:
         message = f"Failed to marshal bytes for cached Basilisp module: {e}"
         logger.debug(message)
         raise BytecodeCacheGenerationError(message) from e
