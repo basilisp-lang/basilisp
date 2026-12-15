@@ -102,10 +102,12 @@ def _import_module_and_enable_caching(name: str) -> None:
 class TestImporter:
     @pytest.fixture
     def do_cache_namespaces(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(sys, "dont_write_bytecode", False)
         monkeypatch.setenv(importer._NO_CACHE_ENVVAR, "false")
 
     @pytest.fixture
     def do_not_cache_namespaces(self, monkeypatch: pytest.MonkeyPatch):
+        monkeypatch.setattr(sys, "dont_write_bytecode", True)
         monkeypatch.setenv(importer._NO_CACHE_ENVVAR, "true")
 
     @pytest.fixture
@@ -396,21 +398,32 @@ class TestImporter:
         )
 
     @pytest.fixture
-    def cache_filename(self, module_dir, cached_module_file) -> str:
-        return importer._cache_from_source(os.path.join(module_dir, cached_module_file))
+    def source_filename(self, module_dir, cached_module_file) -> str:
+        return os.path.join(module_dir, cached_module_file)
 
     @pytest.fixture
-    def cache_header(self, cache_filename) -> Callable[..., bytes]:
-        stat = os.stat(cache_filename)
+    def cache_filename(self, source_filename) -> str:
+        return importer._cache_from_source(source_filename)
+
+    @pytest.fixture
+    def cache_header(self, source_filename) -> Callable[..., bytes]:
+        stat = os.stat(source_filename)
 
         def _cache_header(
             magic_number: bytes = importer.MAGIC_NUMBER,
             mtime: int = int(stat.st_mtime),
             source_size: int = stat.st_size,
-            version_string: str = runtime.BASILISP_VERSION_STRING,
+            version_string: str | bytes = runtime.BASILISP_VERSION_STRING,
         ) -> bytes:
             return importer._HEADER.pack(
-                magic_number, mtime, source_size, version_string.encode()
+                magic_number,
+                mtime,
+                source_size,
+                (
+                    version_string.encode()
+                    if isinstance(version_string, str)
+                    else version_string
+                ),
             )
 
         return _cache_header
@@ -421,64 +434,115 @@ class TestImporter:
         cache_filename,
     ) -> Callable[[bytes], None]:
         def _write_cache_header(header: bytes, body: bytes | None = None) -> None:
-            with open(cache_filename, mode="r+b") as f:
-                f.seek(0)
+            with open(cache_filename, mode="w+b") as f:
                 f.write(header)
                 if body is not None:
                     f.write(body)
 
         return _write_cache_header
 
+    @pytest.fixture
+    def assert_cache_regenerated(self, cache_filename, source_filename):
+        def _assert_cache_regenerated():
+            stat = os.stat(source_filename)
+            with open(cache_filename, "rb") as f:
+                magic, mtime, size, version = importer._HEADER.unpack(
+                    f.read(importer._HEADER.size)
+                )
+            assert magic == importer.MAGIC_NUMBER
+            assert mtime == int(stat.st_mtime)
+            assert size == stat.st_size
+            assert version.rstrip(b"\x00") == runtime.BASILISP_VERSION_STRING.encode()
+
+        return _assert_cache_regenerated
+
     def test_import_module_with_invalid_cache_magic_number(
-        self, cache_header, write_cache_file, cached_module_ns, load_namespace
+        self,
+        cache_header,
+        write_cache_file,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
     ):
         write_cache_file(cache_header(magic_number=b"1999"))
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     def test_import_module_with_truncated_timestamp(
-        self, cache_header, write_cache_file, cached_module_ns, load_namespace
+        self,
+        cache_header,
+        write_cache_file,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
     ):
         write_cache_file(cache_header()[:7])
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     def test_import_module_with_invalid_timestamp(
-        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+        self,
+        write_cache_file,
+        cache_header,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
     ):
         write_cache_file(cache_header(mtime=15))
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     def test_import_module_with_truncated_rawsize(
-        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+        self,
+        write_cache_file,
+        cache_header,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
     ):
         write_cache_file(cache_header()[:14])
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     def test_import_module_with_invalid_rawsize(
-        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+        self,
+        write_cache_file,
+        cache_header,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
     ):
-        write_cache_file(cache_header(source_size=10000)[:14])
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        write_cache_file(cache_header(source_size=10000))
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     def test_import_module_with_truncated_version(
-        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+        self,
+        write_cache_file,
+        cache_header,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
     ):
         write_cache_file(cache_header()[:22])
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
+    @pytest.mark.parametrize(
+        "version_string", [f"{runtime.BASILISP_VERSION_STRING}+deadbeef", b"deadbeef"]
+    )
     def test_import_module_with_invalid_version(
-        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+        self,
+        write_cache_file,
+        cache_header,
+        cached_module_ns,
+        load_namespace,
+        assert_cache_regenerated,
+        version_string,
     ):
-        write_cache_file(
-            cache_header(version_string=f"{runtime.BASILISP_VERSION_STRING}+deadbeef")
-        )
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        write_cache_file(cache_header(version_string=version_string))
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     @pytest.mark.parametrize("body_bytes", [marshal.dumps(15), b"deadbeef"])
     def test_import_module_with_invalid_code_objects(
@@ -488,10 +552,11 @@ class TestImporter:
         cached_module_ns,
         load_namespace,
         body_bytes,
+        assert_cache_regenerated,
     ):
         write_cache_file(cache_header(), body_bytes)
-        using_cache = load_namespace(cached_module_ns)
-        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+        load_namespace(cached_module_ns)
+        assert_cache_regenerated()
 
     class TestPackageStructure:
         def test_import_module_no_child(self, make_new_module, load_namespace):
