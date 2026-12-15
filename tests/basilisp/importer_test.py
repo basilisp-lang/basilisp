@@ -446,9 +446,12 @@ class TestImporter:
         def _assert_cache_regenerated():
             stat = os.stat(source_filename)
             with open(cache_filename, "rb") as f:
-                magic, mtime, size, version = importer._HEADER.unpack(
-                    f.read(importer._HEADER.size)
+                header = f.read(importer._HEADER.size)
+                assert len(header) == importer._HEADER.size, (
+                    f"bytecode cache at {cache_filename} was not regenerated "
+                    f"({len(header)} of {importer._HEADER.size} bytes)"
                 )
+            magic, mtime, size, version = importer._HEADER.unpack(header)
             assert magic == importer.MAGIC_NUMBER
             assert mtime == int(stat.st_mtime)
             assert size == stat.st_size
@@ -529,7 +532,12 @@ class TestImporter:
         assert_cache_regenerated()
 
     @pytest.mark.parametrize(
-        "version_string", [f"{runtime.BASILISP_VERSION_STRING}+deadbeef", b"deadbeef"]
+        "version_string",
+        [
+            f"{runtime.BASILISP_VERSION_STRING}+deadbeef",
+            b"deadbeef",
+            b"\xff\xfe" + b"\x00" * 30,
+        ],
     )
     def test_import_module_with_invalid_version(
         self,
@@ -544,7 +552,9 @@ class TestImporter:
         load_namespace(cached_module_ns)
         assert_cache_regenerated()
 
-    @pytest.mark.parametrize("body_bytes", [marshal.dumps(15), b"deadbeef"])
+    @pytest.mark.parametrize(
+        "body_bytes", [marshal.dumps(15), marshal.dumps(15)[:4], b"deadbeef"]
+    )
     def test_import_module_with_invalid_code_objects(
         self,
         write_cache_file,
