@@ -24,22 +24,54 @@ from basilisp.util import timed
 
 _NO_CACHE_ENVVAR = "BASILISP_DO_NOT_CACHE_NAMESPACES"
 
-_HEADER = struct.Struct("<4sII16s")
+_HEADER_VERSION_LENGTH = 32
+_HEADER = struct.Struct(f"<4sqI{_HEADER_VERSION_LENGTH}s")
 MAGIC_NUMBER = (1150).to_bytes(2, "little") + b"\r\n"
 
 logger = logging.getLogger(__name__)
 
 
+class BytecodeCacheGenerationError(ValueError):
+    """Thrown when the bytecode intended to be cached for a namespace could not
+    be generated.
+
+    Bytecode caching is an optional feature, so this exception is caught and
+    suppressed."""
+
+
 def _basilisp_bytecode(
     mtime: int, source_size: int, code: list[types.CodeType]
 ) -> bytes:
-    """Return the bytes for a Basilisp bytecode cache file."""
-    return _HEADER.pack(
-        MAGIC_NUMBER,
-        mtime,
-        source_size,
-        runtime.BASILISP_VERSION_STRING.encode("utf-8"),
-    ) + marshal.dumps(code)
+    """Return the bytes for a Basilisp bytecode cache file.
+
+    The header is modeled after Python's own bytecode cache files and consists of the
+    following fields:
+    - magic number (4 bytes): an arbitrary magic number with a \\r\\n trailer
+    - source file mtime (8 bytes): a signed integer representing the source file mtime
+    - source file size (4 bytes): an unsigned integer representing the source file size
+    - Basilisp version (32 bytes): a byte string containing a version string for Basilisp
+    """
+    version_str = runtime.BASILISP_VERSION_STRING.encode("utf-8")
+
+    # If the Basilisp version string exceeds 32 characters, we don't write a cache
+    # file. This is likely only going to occur in external packaging systems, since
+    # Basilisp's version strings typically follow PEP 440.
+    if len(version_str) > _HEADER_VERSION_LENGTH:
+        message = f"Version string '{version_str!r}' exceeds {_HEADER_VERSION_LENGTH} bytes reserved in cache header"
+        logger.debug(message)
+        raise BytecodeCacheGenerationError(message)
+
+    try:
+        return _HEADER.pack(
+            MAGIC_NUMBER,
+            mtime,
+            source_size,
+            version_str,
+        ) + marshal.dumps(code)
+    except struct.error as e:
+        message = f"Failed to marshal bytes for cached Basilisp module: {e}"
+        logger.debug(message)
+        raise BytecodeCacheGenerationError(message) from e
 
 
 def _get_basilisp_bytecode(
@@ -71,7 +103,13 @@ def _get_basilisp_bytecode(
         logger.debug(message)
         raise ImportError(message, **exc_details)
 
-    version_str = version_str_raw.strip(b"\0").decode()
+    try:
+        version_str = version_str_raw.rstrip(b"\0").decode()
+    except UnicodeDecodeError as e:
+        message = f"Invalid unicode detected in bytecode cache version string: {e}"
+        logger.debug(message)
+        raise ImportError(message, **exc_details) from e
+
     if version_str != runtime.BASILISP_VERSION_STRING:
         message = (
             f"Non-matching version string '{version_str}' in {fullname}; "
@@ -80,7 +118,23 @@ def _get_basilisp_bytecode(
         logger.debug(message)
         raise ImportError(message, **exc_details)
 
-    return marshal.loads(cache_data[_HEADER.size :])  # nosec 6302
+    try:
+        code_objects = marshal.loads(cache_data[_HEADER.size :])  # nosec 6302
+    except ValueError as e:
+        message = f"Corrupted bytecode cache for {fullname}: {e}"
+        logger.debug(message)
+        raise ImportError(message, **exc_details) from e
+
+    if not (
+        isinstance(code_objects, list)
+        and all(isinstance(co, types.CodeType) for co in code_objects)
+    ):
+        message = (
+            f"Invalid bytecode cache for {fullname}: expected a list of code objects"
+        )
+        logger.debug(message)
+        raise ImportError(message, **exc_details)
+    return code_objects
 
 
 def _cache_from_source(path: str) -> str:
@@ -371,10 +425,17 @@ class BasilispImporter(  # type: ignore[misc]  # pylint: disable=abstract-method
             return
 
         # Cache the bytecode that was collected through the compilation run.
-        cache_file_bytes = _basilisp_bytecode(
-            path_stats["mtime"], path_stats["size"], all_bytecode
-        )
-        self._cache_bytecode(filename, cache_filename, cache_file_bytes)
+        try:
+            cache_file_bytes = _basilisp_bytecode(
+                path_stats["mtime"], path_stats["size"], all_bytecode
+            )
+        except BytecodeCacheGenerationError:
+            return
+
+        try:
+            self._cache_bytecode(filename, cache_filename, cache_file_bytes)
+        except OSError as e:
+            logger.debug(f"Failed to write cached Basilisp module: {e}")
 
     def exec_module(self, module: types.ModuleType) -> None:
         """Compile the Basilisp module into Python code.

@@ -8,7 +8,6 @@ from prompt_toolkit.key_binding.key_bindings import Binding
 from prompt_toolkit.keys import Keys
 
 from basilisp.lang import keyword as kw
-from basilisp.lang import map as lmap
 from basilisp.lang.runtime import Namespace
 from basilisp.prompt import PromptToolkitPrompter, REPLCompleter, get_prompter
 

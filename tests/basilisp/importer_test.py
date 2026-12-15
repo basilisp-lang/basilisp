@@ -1,4 +1,5 @@
 import importlib
+import marshal
 import os.path
 import pathlib
 import platform
@@ -8,6 +9,7 @@ import sys
 import tempfile
 from multiprocessing import Process, get_start_method
 from tempfile import TemporaryDirectory
+from typing import Callable
 from unittest.mock import patch
 
 import pytest
@@ -18,11 +20,6 @@ from basilisp.lang import symbol as sym
 from basilisp.lang import vector as vec
 from basilisp.lang.util import demunge, munge
 from basilisp.main import bootstrap as bootstrap_basilisp
-
-
-def _w_long(x: int) -> bytes:
-    """Convert a 32-bit integer to little-endian."""
-    return (int(x) & 0xFFFFFFFF).to_bytes(4, "little")
 
 
 def importer_counter():
@@ -398,70 +395,101 @@ class TestImporter:
             importer._cache_from_source(os.path.join(module_dir, *module_path))
         )
 
-    def test_import_module_with_invalid_cache_magic_number(
-        self, module_dir, cached_module_ns, cached_module_file, load_namespace
-    ):
-        cache_filename = importer._cache_from_source(
-            os.path.join(module_dir, cached_module_file)
-        )
-        with open(cache_filename, mode="r+b") as f:
-            f.seek(0)
-            f.write(b"1999")
+    @pytest.fixture
+    def cache_filename(self, module_dir, cached_module_file) -> str:
+        return importer._cache_from_source(os.path.join(module_dir, cached_module_file))
 
+    @pytest.fixture
+    def cache_header(self, cache_filename) -> Callable[..., bytes]:
+        stat = os.stat(cache_filename)
+
+        def _cache_header(
+            magic_number: bytes = importer.MAGIC_NUMBER,
+            mtime: int = int(stat.st_mtime),
+            source_size: int = stat.st_size,
+            version_string: str = runtime.BASILISP_VERSION_STRING,
+        ) -> bytes:
+            return importer._HEADER.pack(
+                magic_number, mtime, source_size, version_string.encode()
+            )
+
+        return _cache_header
+
+    @pytest.fixture
+    def write_cache_file(
+        self,
+        cache_filename,
+    ) -> Callable[[bytes], None]:
+        def _write_cache_header(header: bytes, body: bytes | None = None) -> None:
+            with open(cache_filename, mode="r+b") as f:
+                f.seek(0)
+                f.write(header)
+                if body is not None:
+                    f.write(body)
+
+        return _write_cache_header
+
+    def test_import_module_with_invalid_cache_magic_number(
+        self, cache_header, write_cache_file, cached_module_ns, load_namespace
+    ):
+        write_cache_file(cache_header(magic_number=b"1999"))
         using_cache = load_namespace(cached_module_ns)
         assert cached_module_ns == using_cache.find(sym.symbol("val")).value
 
     def test_import_module_with_truncated_timestamp(
-        self, module_dir, cached_module_ns, cached_module_file, load_namespace
+        self, cache_header, write_cache_file, cached_module_ns, load_namespace
     ):
-        cache_filename = importer._cache_from_source(
-            os.path.join(module_dir, cached_module_file)
-        )
-        with open(cache_filename, mode="w+b") as f:
-            f.write(importer.MAGIC_NUMBER)
-            f.write(b"abc")
-
+        write_cache_file(cache_header()[:7])
         using_cache = load_namespace(cached_module_ns)
         assert cached_module_ns == using_cache.find(sym.symbol("val")).value
 
     def test_import_module_with_invalid_timestamp(
-        self, module_dir, cached_module_ns, cached_module_file, load_namespace
+        self, write_cache_file, cache_header, cached_module_ns, load_namespace
     ):
-        cache_filename = importer._cache_from_source(
-            os.path.join(module_dir, cached_module_file)
-        )
-        with open(cache_filename, mode="r+b") as f:
-            f.seek(4)
-            f.write(_w_long(7_323_337_733))
-
+        write_cache_file(cache_header(mtime=15))
         using_cache = load_namespace(cached_module_ns)
         assert cached_module_ns == using_cache.find(sym.symbol("val")).value
 
     def test_import_module_with_truncated_rawsize(
-        self, module_dir, cached_module_ns, cached_module_file, load_namespace
+        self, write_cache_file, cache_header, cached_module_ns, load_namespace
     ):
-        cache_filename = importer._cache_from_source(
-            os.path.join(module_dir, cached_module_file)
-        )
-        stat = os.stat(cache_filename)
-        with open(cache_filename, mode="w+b") as f:
-            f.write(importer.MAGIC_NUMBER)
-            f.write(_w_long(stat.st_mtime))
-            f.write(b"abc")
-
+        write_cache_file(cache_header()[:14])
         using_cache = load_namespace(cached_module_ns)
         assert cached_module_ns == using_cache.find(sym.symbol("val")).value
 
     def test_import_module_with_invalid_rawsize(
-        self, module_dir, cached_module_ns, cached_module_file, load_namespace
+        self, write_cache_file, cache_header, cached_module_ns, load_namespace
     ):
-        cache_filename = importer._cache_from_source(
-            os.path.join(module_dir, cached_module_file)
-        )
-        with open(cache_filename, mode="r+b") as f:
-            f.seek(8)
-            f.write(_w_long(7733))
+        write_cache_file(cache_header(source_size=10000)[:14])
+        using_cache = load_namespace(cached_module_ns)
+        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
 
+    def test_import_module_with_truncated_version(
+        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+    ):
+        write_cache_file(cache_header()[:22])
+        using_cache = load_namespace(cached_module_ns)
+        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+
+    def test_import_module_with_invalid_version(
+        self, write_cache_file, cache_header, cached_module_ns, load_namespace
+    ):
+        write_cache_file(
+            cache_header(version_string=f"{runtime.BASILISP_VERSION_STRING}+deadbeef")
+        )
+        using_cache = load_namespace(cached_module_ns)
+        assert cached_module_ns == using_cache.find(sym.symbol("val")).value
+
+    @pytest.mark.parametrize("body_bytes", [marshal.dumps(15), b"deadbeef"])
+    def test_import_module_with_invalid_code_objects(
+        self,
+        write_cache_file,
+        cache_header,
+        cached_module_ns,
+        load_namespace,
+        body_bytes,
+    ):
+        write_cache_file(cache_header(), body_bytes)
         using_cache = load_namespace(cached_module_ns)
         assert cached_module_ns == using_cache.find(sym.symbol("val")).value
 
