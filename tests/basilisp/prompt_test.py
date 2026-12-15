@@ -8,7 +8,6 @@ from prompt_toolkit.key_binding.key_bindings import Binding
 from prompt_toolkit.keys import Keys
 
 from basilisp.lang import keyword as kw
-from basilisp.lang import map as lmap
 from basilisp.lang.runtime import Namespace
 from basilisp.prompt import PromptToolkitPrompter, REPLCompleter, get_prompter
 
@@ -150,7 +149,7 @@ class TestREPLCompletions:
     def patch_keyword_completions(self, completions: Iterable[str]):
         with patch(
             "basilisp.lang.keyword._INTERN",
-            new=lmap.EMPTY,
+            new={},
         ):
             # Seed the temporary cache with these keywords
             for v in completions:

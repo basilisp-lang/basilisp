@@ -3,6 +3,7 @@ import logging
 import marshal
 import os
 import os.path
+import struct
 import sys
 import types
 from collections.abc import Iterable, Mapping, MutableMapping, Sequence
@@ -23,30 +24,54 @@ from basilisp.util import timed
 
 _NO_CACHE_ENVVAR = "BASILISP_DO_NOT_CACHE_NAMESPACES"
 
-MAGIC_NUMBER = (1149).to_bytes(2, "little") + b"\r\n"
+_HEADER_VERSION_LENGTH = 32
+_HEADER = struct.Struct(f"<4sqI{_HEADER_VERSION_LENGTH}s")
+MAGIC_NUMBER = (1150).to_bytes(2, "little") + b"\r\n"
 
 logger = logging.getLogger(__name__)
 
 
-def _r_long(int_bytes: bytes) -> int:
-    """Convert 4 bytes in little-endian to an integer."""
-    return int.from_bytes(int_bytes, "little")
+class BytecodeCacheGenerationError(ValueError):
+    """Thrown when the bytecode intended to be cached for a namespace could not
+    be generated.
 
-
-def _w_long(x: int) -> bytes:
-    """Convert a 32-bit integer to little-endian."""
-    return (int(x) & 0xFFFFFFFF).to_bytes(4, "little")
+    Bytecode caching is an optional feature, so this exception is caught and
+    suppressed."""
 
 
 def _basilisp_bytecode(
     mtime: int, source_size: int, code: list[types.CodeType]
 ) -> bytes:
-    """Return the bytes for a Basilisp bytecode cache file."""
-    data = bytearray(MAGIC_NUMBER)
-    data.extend(_w_long(mtime))
-    data.extend(_w_long(source_size))
-    data.extend(marshal.dumps(code))
-    return bytes(data)
+    """Return the bytes for a Basilisp bytecode cache file.
+
+    The header is modeled after Python's own bytecode cache files and consists of the
+    following fields:
+    - magic number (4 bytes): an arbitrary magic number with a \\r\\n trailer
+    - source file mtime (8 bytes): a signed integer representing the source file mtime
+    - source file size (4 bytes): an unsigned integer representing the source file size
+    - Basilisp version (32 bytes): a byte string containing a version string for Basilisp
+    """
+    version_str = runtime.BASILISP_VERSION_STRING.encode("utf-8")
+
+    # If the Basilisp version string exceeds 32 characters, we don't write a cache
+    # file. This is likely only going to occur in external packaging systems, since
+    # Basilisp's version strings typically follow PEP 440.
+    if len(version_str) > _HEADER_VERSION_LENGTH:
+        message = f"Version string '{version_str!r}' exceeds {_HEADER_VERSION_LENGTH} bytes reserved in cache header"
+        logger.debug(message)
+        raise BytecodeCacheGenerationError(message)
+
+    try:
+        return _HEADER.pack(
+            MAGIC_NUMBER,
+            mtime,
+            source_size,
+            version_str,
+        ) + marshal.dumps(code)
+    except (struct.error, TypeError) as e:
+        message = f"Failed to marshal bytes for cached Basilisp module: {e}"
+        logger.debug(message)
+        raise BytecodeCacheGenerationError(message) from e
 
 
 def _get_basilisp_bytecode(
@@ -56,34 +81,60 @@ def _get_basilisp_bytecode(
     file header prior to returning. If the file header does not match, throw
     an exception."""
     exc_details = {"name": fullname}
-    magic = cache_data[:4]
-    raw_timestamp = cache_data[4:8]
-    raw_size = cache_data[8:12]
-    if magic != MAGIC_NUMBER:
-        message = (
-            f"Incorrect magic number ({magic!r}) in {fullname}; "
-            f"expected {MAGIC_NUMBER!r}"
+    try:
+        magic, raw_timestamp, raw_size, version_str_raw = _HEADER.unpack_from(
+            cache_data
         )
+    except struct.error as e:
+        message = f"Malformed cache file header: {e.args[0]}"
+        logger.debug(message)
+        raise ImportError(message, **exc_details) from e
+
+    if magic != MAGIC_NUMBER:
+        message = f"Incorrect magic number ({magic!r}) in {fullname}; expected {MAGIC_NUMBER!r}"
         logger.debug(message)
         raise ImportError(message, **exc_details)
-    elif len(raw_timestamp) != 4:
-        message = f"Reached EOF while reading timestamp in {fullname}"
-        logger.debug(message)
-        raise EOFError(message)
-    elif _r_long(raw_timestamp) != mtime:
-        message = f"Non-matching timestamp ({_r_long(raw_timestamp)}) in {fullname} bytecode cache; expected {mtime}"
+    elif raw_timestamp != mtime:
+        message = f"Non-matching timestamp ({raw_timestamp}) in {fullname} bytecode cache; expected {mtime}"
         logger.debug(message)
         raise ImportError(message, **exc_details)
-    elif len(raw_size) != 4:
-        message = f"Reached EOF while reading size of source in {fullname}"
-        logger.debug(message)
-        raise EOFError(message)
-    elif _r_long(raw_size) != source_size:
-        message = f"Non-matching filesize ({_r_long(raw_size)}) in {fullname} bytecode cache; expected {source_size}"
+    elif raw_size != source_size:
+        message = f"Non-matching filesize ({raw_size}) in {fullname} bytecode cache; expected {source_size}"
         logger.debug(message)
         raise ImportError(message, **exc_details)
 
-    return marshal.loads(cache_data[12:])  # nosec 6302
+    try:
+        version_str = version_str_raw.rstrip(b"\0").decode()
+    except UnicodeDecodeError as e:
+        message = f"Invalid unicode detected in bytecode cache version string: {e}"
+        logger.debug(message)
+        raise ImportError(message, **exc_details) from e
+
+    if version_str != runtime.BASILISP_VERSION_STRING:
+        message = (
+            f"Non-matching version string '{version_str}' in {fullname}; "
+            f"expected '{runtime.BASILISP_VERSION_STRING}'"
+        )
+        logger.debug(message)
+        raise ImportError(message, **exc_details)
+
+    try:
+        code_objects = marshal.loads(cache_data[_HEADER.size :])  # nosec 6302
+    except ValueError as e:
+        message = f"Corrupted bytecode cache for {fullname}: {e}"
+        logger.debug(message)
+        raise ImportError(message, **exc_details) from e
+
+    if not (
+        isinstance(code_objects, list)
+        and all(isinstance(co, types.CodeType) for co in code_objects)
+    ):
+        message = (
+            f"Invalid bytecode cache for {fullname}: expected a list of code objects"
+        )
+        logger.debug(message)
+        raise ImportError(message, **exc_details)
+    return code_objects
 
 
 def _cache_from_source(path: str) -> str:
@@ -374,10 +425,17 @@ class BasilispImporter(  # type: ignore[misc]  # pylint: disable=abstract-method
             return
 
         # Cache the bytecode that was collected through the compilation run.
-        cache_file_bytes = _basilisp_bytecode(
-            path_stats["mtime"], path_stats["size"], all_bytecode
-        )
-        self._cache_bytecode(filename, cache_filename, cache_file_bytes)
+        try:
+            cache_file_bytes = _basilisp_bytecode(
+                path_stats["mtime"], path_stats["size"], all_bytecode
+            )
+        except BytecodeCacheGenerationError:
+            return
+
+        try:
+            self._cache_bytecode(filename, cache_filename, cache_file_bytes)
+        except OSError as e:
+            logger.debug(f"Failed to write cached Basilisp module: {e}")
 
     def exec_module(self, module: types.ModuleType) -> None:
         """Compile the Basilisp module into Python code.
