@@ -397,6 +397,47 @@ class TestImporter:
             importer._cache_from_source(os.path.join(module_dir, *module_path))
         )
 
+    def test_import_module_even_when_cache_writing_fails_due_to_long_version_string(
+        self,
+        monkeypatch,
+        do_cache_namespaces,
+        module_dir,
+        make_new_module,
+        load_namespace,
+    ):
+        monkeypatch.setattr(runtime, "BASILISP_VERSION_STRING", "v0.3.5" * 10)
+        module_path = [
+            "importer",
+            "namespace",
+            "no_bytecode_due_to_long_version_string.lpy",
+        ]
+        make_new_module(
+            *module_path,
+            ns_name="importer.namespace.no-bytecode-due-to-long-version-string",
+        )
+        load_namespace("importer.namespace.no-bytecode-due-to-long-version-string")
+        assert not os.path.exists(
+            importer._cache_from_source(os.path.join(module_dir, *module_path))
+        )
+
+    def test_import_module_even_when_cache_writing_fails_due_to_struct_error(
+        self,
+        monkeypatch,
+        do_cache_namespaces,
+        module_dir,
+        make_new_module,
+        load_namespace,
+    ):
+        monkeypatch.setattr(importer, "MAGIC_NUMBER", "non-byte-object")
+        module_path = ["importer", "namespace", "no_bytecode_due_to_struct_error.lpy"]
+        make_new_module(
+            *module_path, ns_name="importer.namespace.no-bytecode-due-to-struct-error"
+        )
+        load_namespace("importer.namespace.no-bytecode-due-to-struct-error")
+        assert not os.path.exists(
+            importer._cache_from_source(os.path.join(module_dir, *module_path))
+        )
+
     @pytest.fixture
     def source_filename(self, module_dir, cached_module_file) -> str:
         return os.path.join(module_dir, cached_module_file)
