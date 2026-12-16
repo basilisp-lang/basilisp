@@ -247,9 +247,11 @@
                          :eldoc (cond->
                                     {"eldoc"  (mapv #(mapv str %) arglists)
                                      "ns"     (str ns)
-                                     "type"   (if (fn? ref)
-                                                "function"
-                                                "variable")
+                                     "type"   (cond
+                                                ;; TODO: special-form is not yet implemented
+                                                (:macro (meta ref)) "macro"
+                                                (fn? ref)           "function"
+                                                :else               "variable")
                                      "name"   (str symname)
                                      "status" ["done"]}
                                   doc (assoc "docstring" doc))
@@ -265,7 +267,7 @@
                                  "arglists-str" (forms-join arglists)
                                  "status"       ["done"]}))
             status   (cond-> ["done"]
-                       (and (nil? symname) (= mapping-type :info)) (conj "no-info")
+                       (and (nil? symname) (= mapping-type :info))  (conj "no-info")
                        (and (nil? symname) (= mapping-type :eldoc)) (conj "no-eldoc"))]
         (trace :lookup :sym sym-str :doc doc :args arglists)
         (send-fn request (assoc response "status" status)))
@@ -300,7 +302,7 @@
                             eval-ns)
         completions       (when-not (str/blank? prefix)
                             (iterator-seq (binding [*ns* completion-ns]
-                                            (basilisp.lang.runtime/repl_completions prefix))))]
+                                            (basilisp.lang.runtime/repl-completions prefix))))]
     (send-fn request {"completions" (->> (map str completions)
                                          sort
                                          (map (fn [completion]
@@ -313,15 +315,15 @@
                                                            (let [{:keys [ns macro]} (meta var-maybe)
                                                                  ref                (var-get var-maybe)
                                                                  ref-tp             (cond
-                                                                                      macro "macro"
+                                                                                      macro     "macro"
                                                                                       (fn? ref) "function"
-                                                                                      :else "var")]
-                                                             {:ns (str ns)
-                                                              :type  ref-tp})
+                                                                                      :else     "var")]
+                                                             {:ns   (str ns)
+                                                              :type ref-tp})
                                                            :else
                                                            {:candidate completion})))))
                                          vec)
-                      "status" ["done"]})))
+                      "status"      ["done"]})))
 
 (def ops
   "A map of operations supported by the nREPL server (as keywords) to function

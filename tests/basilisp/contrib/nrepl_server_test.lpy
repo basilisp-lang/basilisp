@@ -456,26 +456,26 @@
       (with-connect client
         ;; cover both :sym (cider) with :symbol (calva) instances below.
 
-        (let [id* (atom 0)
+        (let [id*     (atom 0)
               id-inc! #(swap! id* inc)]
           (client-send! client {:id (id-inc!) :op "clone"})
           (let [{:keys [status]} (client-recv! client)]
             (is (= ["done"] status)))
           (client-send! client {:id (id-inc!) :op "info" :ns "user" :sym "sort-by"})
           (let [{:keys [file line column] :as response} (client-recv! client)
-                {:keys [doc col]
+                {:keys     [doc col]
                  meta-file :file
-                 meta-line :line} (meta (resolve 'sort-by))
-                meta-file-uri     (->> (urllib.parse/quote meta-file)
+                 meta-line :line}                       (meta (resolve 'sort-by))
+                meta-file-uri                           (->> (urllib.parse/quote meta-file)
                                        (urllib.parse/urljoin "file:"))]
-            (is (= {:ns "basilisp.core" :status ["done"] :id @id* :arglists-str "[keyfn coll]\n[keyfn cmp coll]"
-                    :line line :column (inc col)
-                    :doc doc :name "sort-by"}
+            (is (= {:ns   "basilisp.core" :status ["done"] :id @id* :arglists-str "[keyfn coll]\n[keyfn cmp coll]"
+                    :line line            :column (inc col)
+                    :doc  doc             :name   "sort-by"}
                    (select-keys response [:ns :status :id :arglists-str :doc :name :line :column])))
             (is (= meta-file-uri file)))
 
           ;; test fqdn, aliases and refers
-          (client-send! client {:id (id-inc!) :op "eval"
+          (client-send! client {:id   (id-inc!) :op "eval"
                                 :code "(in-ns 'xyz) (ns xyz (:require [clojure.set :as set :refer [join]])) 6"})
           (are [response] (= response (client-recv! client))
             {:id @id* :ns "xyz" :value "6"}
@@ -483,19 +483,19 @@
           ;; fqdn
           (client-send! client {:id (id-inc!) :op "info" :ns "xyz" :symbol "clojure.set/difference"})
           (let [response (client-recv! client)]
-            (is (= {:doc (:doc (meta (resolve 'set/difference)))
+            (is (= {:doc  (:doc (meta (resolve 'set/difference)))
                     :name "difference" :status ["done"] :id @id*}
                    (select-keys response [:doc :status :id :name]))))
           ;; alias
           (client-send! client {:id (id-inc!) :op "info" :ns "xyz" :symbol "set/union"})
           (let [response (client-recv! client)]
-            (is (= {:doc (:doc (meta (resolve 'set/union)))
+            (is (= {:doc  (:doc (meta (resolve 'set/union)))
                     :name "union" :status ["done"] :id @id*}
                    (select-keys response [:doc :status :id :name]))))
           ;; refer
           (client-send! client {:id (id-inc!) :op "info" :ns "xyz" :symbol "join"})
           (let [response (client-recv! client)]
-            (is (= {:doc (:doc (meta (resolve 'set/join)))
+            (is (= {:doc  (:doc (meta (resolve 'set/join)))
                     :name "join" :status ["done"] :id @id*}
                    (select-keys response [:doc :status :id :name]))))
 
@@ -511,16 +511,32 @@
   (testing "nrepl server eldoc"
     (with-server {}
       (with-connect client
-        (let [id* (atom 0)
+        (let [id*     (atom 0)
               id-inc! #(swap! id* inc)]
           (client-send! client {:id (id-inc!) :op "clone"})
           (let [{:keys [status]} (client-recv! client)]
             (is (= ["done"] status)))
+
+          (client-send! client {:id (id-inc!) :op "eldoc" :ns "user" :sym "when"})
+          (let [{:keys [file line] :as response} (client-recv! client)]
+            (is (= {:ns        "basilisp.core"
+                    :status    ["done"]
+                    :id        @id*
+                    :type      "macro"
+                    :docstring (:doc (meta (resolve 'when)))
+                    :name      "when"
+                    :eldoc     [["cond" "&" "body"]]}
+                   response)))
+
           (client-send! client {:id (id-inc!) :op "eldoc" :ns "user" :sym "sort-by"})
           (let [{:keys [file line] :as response} (client-recv! client)]
-            (is (= {:ns "basilisp.core" :status ["done"] :id @id* :type "function"
-                    :docstring (:doc (meta (resolve 'sort-by))) :name "sort-by"
-                    :eldoc [["keyfn" "coll"] ["keyfn" "cmp" "coll"]]}
+            (is (= {:ns        "basilisp.core"
+                    :status    ["done"]
+                    :id        @id*
+                    :type      "function"
+                    :docstring (:doc (meta (resolve 'sort-by)))
+                    :name      "sort-by"
+                    :eldoc     [["keyfn" "coll"] ["keyfn" "cmp" "coll"]]}
                    response)))
 
           (client-send! client {:id (id-inc!) :op "eldoc" :sym "doesnot-exists"})
