@@ -315,10 +315,9 @@
                                                            (let [{:keys [ns macro]} (meta var-maybe)
                                                                  ref                (var-get var-maybe)
                                                                  ref-tp             (cond
-                                                                                      macro                       "macro"
-                                                                                      (instance? python/type ref) "class"
-                                                                                      (fn? ref)                   "function"
-                                                                                      :else                       "var")]
+                                                                                      macro     "macro"
+                                                                                      (fn? ref) "function"
+                                                                                      :else     "var")]
                                                              {:ns   (str ns)
                                                               :type ref-tp})
                                                            :else
