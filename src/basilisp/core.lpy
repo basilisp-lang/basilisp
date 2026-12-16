@@ -422,7 +422,9 @@
                               (conj sigs (ffirst arities)))
                        (apply list sigs)))
                    (list (first body)))
-          fname  (vary-meta fname assoc :arglists (list 'quote fsigs))
+          fname  (if (:arglists (meta fname))
+                   fname
+                   (vary-meta fname assoc :arglists (list 'quote fsigs)))
           body   (if multi?
                    body
                    (cons

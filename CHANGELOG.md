@@ -28,7 +28,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
  * Fix a bug where scientific notation literals could not be read with an `M` prefix into decimal types (#1351)
  * Fix a bug where `partition` could return an extra partition unexpectedly (#1353)
  * Fix a bug where regex patterns representation at the REPL printed special characters unescaped (#1353)
- * Fix multiple bugs in nREPL server (#1356, #1357)
+ * Fix multiple bugs in nREPL server (#1356, #1357, #1368)
  * Fix an issue where `let` bindings would silently accept odd numbers of bindings or bindings which were not vectors (#1363)
  * Fix a bug where `basilisp.string/join` wouldn't accept a `nil` separator (#1366)
  * Fix a bug where symbols, tagged literals, and keywords could cache their hash values across invocations via Python `pickle` causing dict lookup misses and double-storage (#1365)
