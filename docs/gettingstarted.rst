@@ -75,7 +75,7 @@ Sequences are a little more fun than simple arithmetic::
     (3 5 7 9 11)
 
 There is a ton of great functionality built in to Basilisp, so feel free to poke around.
-Many great features from Clojure are already baked right in, and `many more are planned <https://github.com/chrisrink10/basilisp/issues>`_, so I hope you enjoy.
+Many great features from Clojure are already baked right in, and `many more are planned <https://github.com/basilisp-lang/basilisp/issues>`_, so I hope you enjoy.
 From here you might find the documentation for the :ref:`repl` helpful to learn about what else you can do in the REPL.
 
 Good luck!
