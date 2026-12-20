@@ -4,7 +4,7 @@ on:
   release:
     types: [ published ]
   push:
-    branches: [ main, "fix/pypy-rust-builds" ]
+    branches: [ main ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
