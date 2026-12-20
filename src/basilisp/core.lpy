@@ -5129,16 +5129,28 @@
       (ns-refers resolved-ns)
       (ns-interns resolved-ns)))))
 
-(defn ^:inline ns-resolve
-  "Return the Var which will be resolved by the symbol in the given namespace."
-  [ns sym]
-  (basilisp.lang.runtime/resolve-var sym (the-ns ns)))
+(defn ns-resolve
+  "Return the Var which will be resolved by the symbol in the given namespace.
 
-(defn ^:inline resolve
+  The ``env`` argument can be passed the value bound as the implicit argument ``&env``
+  in a macro definition. If the ``env`` argument is provided, symbols found in that map
+  will not be resolved."
+  ([ns sym]
+   (basilisp.lang.runtime/resolve-var sym (the-ns ns)))
+  ([ns env sym]
+   (when-not (contains? env sym)
+     (ns-resolve ns sym))))
+
+(defn resolve
   "Return the Var which will be resolved by the symbol in the namespace currently bound
-  to :lpy:var:`*ns*`."
-  [sym]
-  (ns-resolve *ns* sym))
+  to :lpy:var:`*ns*`.
+
+  Equivalent to :lpy:fn:`ns-resolve` with the ``ns`` argument of that function bound to
+  :lpy:var:`*ns*`."
+  ([sym]
+   (ns-resolve *ns* sym))
+  ([env sym]
+   (ns-resolve *ns* env sym)))
 
 (defmacro import
   "Import Python modules by name.
