@@ -8,7 +8,7 @@ Getting Started
 Installation
 ------------
 
-Basilisp is developed on `GitHub <https://github.com/chrisrink10/basilisp>`_ and hosted on `PyPI <https://pypi.python.org/pypi/basilisp>`_.
+Basilisp is developed on `GitHub <https://github.com/basilisp-lang/basilisp>`_ and hosted on `PyPI <https://pypi.python.org/pypi/basilisp>`_.
 You can fetch the latest version of Basilisp from PyPI using ``pip``::
 
     pip install basilisp
@@ -25,6 +25,28 @@ Basilisp supports some optional extras:
    You can install Basilisp directly from the Git ``main`` ref (for example) using a command like this::
 
       pip install "basilisp @ git+https://github.com/basilisp-lang/basilisp.git@main"
+
+.. _installing_as_a_tool:
+
+Installing as a Tool
+^^^^^^^^^^^^^^^^^^^^
+
+If you want to install Basilisp quickly to e.g. run some functions at the REPL without fussing with creating a virtual environment, you can use a tool like `uvx <https://docs.astral.sh/uv/guides/tools/>`_ (which comes installed with Astral's ``uv`` tool) or `pipx <https://pipx.pypa.io/stable/how-to/install-pipx.html>`_.
+
+.. code-block::
+
+   $ uvx basilisp repl
+   Installed 7 packages in 11ms
+   basilisp.user=>
+
+``uvx`` will download and install a tool each time it is invoked, so if you intend to use this frequently then you may want to install the tool using ``uvx`` directly.
+Once the tool is installed, it need not be invoked with ``uvx`` in the future
+
+.. code-block::
+
+   $ uv tool install basilisp
+   $ basilisp repl
+   basilisp.user=>
 
 .. _first_steps:
 

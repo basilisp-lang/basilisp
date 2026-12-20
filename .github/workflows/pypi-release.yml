@@ -4,7 +4,7 @@ on:
   release:
     types: [ published ]
   push:
-    branches: [ main ]
+    branches: [ main, "fix/pypy-rust-builds" ]
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -48,13 +48,22 @@ jobs:
           args: --release --out dist
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: auto
-      - name: Build free-threaded wheels
+      - name: Build PyPy 3.11
+        uses: PyO3/maturin-action@v1
+        if: ${{ contains(fromJSON('[ "x86_64", "x86" ]'), matrix.platform.target) }}
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i /opt/python/pp311-pypy311_pp80/bin/pypy3.11
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+          manylinux: 2_28
+      - name: Build PyPy 3.12
+        if: ${{ contains(fromJSON('[ "x86_64", "x86" ]'), matrix.platform.target) }}
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i python3.14t
+          args: --release --out dist -i /opt/python/pp312-pypy312_pp81/bin/pypy3.12
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
-          manylinux: auto
+          manylinux: 2_28
       - name: Upload wheels
         uses: actions/upload-artifact@v6
         with:
@@ -84,13 +93,6 @@ jobs:
         with:
           target: ${{ matrix.platform.target }}
           args: --release --out dist
-          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
-          manylinux: musllinux_1_2
-      - name: Build free-threaded wheels
-        uses: PyO3/maturin-action@v1
-        with:
-          target: ${{ matrix.platform.target }}
-          args: --release --out dist -i python3.14t
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
           manylinux: musllinux_1_2
       - name: Upload wheels
@@ -126,14 +128,28 @@ jobs:
           args: --release --out dist
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - uses: actions/setup-python@v6
+        if: ${{ matrix.platform.target == 'x64' }}
         with:
-          python-version: "3.14t"
+          python-version: "pypy3.11"
           architecture: ${{ matrix.platform.python_arch }}
-      - name: Build free-threaded wheels
+      - name: Build PyPy 3.11
         uses: PyO3/maturin-action@v1
+        if: ${{ matrix.platform.target == 'x64' }}
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i python3.14t
+          args: --release --out dist -i pypy3.11
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - uses: actions/setup-python@v6
+        if: ${{ matrix.platform.target == 'x64' }}
+        with:
+          python-version: "pypy3.12"
+          architecture: ${{ matrix.platform.python_arch }}
+      - name: Build PyPy 3.12
+        uses: PyO3/maturin-action@v1
+        if: ${{ matrix.platform.target == 'x64' }}
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i pypy3.12
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Upload wheels
         uses: actions/upload-artifact@v6
@@ -163,12 +179,21 @@ jobs:
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - uses: actions/setup-python@v6
         with:
-          python-version: "3.14t"
-      - name: Build free-threaded wheels
+          python-version: "pypy3.11"
+      - name: Build PyPy 3.11
         uses: PyO3/maturin-action@v1
         with:
           target: ${{ matrix.platform.target }}
-          args: --release --out dist -i python3.14t
+          args: --release --out dist -i pypy3.11
+          sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "pypy3.12"
+      - name: Build PyPy 3.12
+        uses: PyO3/maturin-action@v1
+        with:
+          target: ${{ matrix.platform.target }}
+          args: --release --out dist -i pypy3.12
           sccache: ${{ !startsWith(github.ref, 'refs/tags/') }}
       - name: Upload wheels
         uses: actions/upload-artifact@v6
