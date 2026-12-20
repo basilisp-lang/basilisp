@@ -496,6 +496,15 @@
   [x]
   (operator/is- x nil))
 
+(defn list*
+  "Return a list from the input arguments, the last element of which must be coercible
+  to a sequence."
+  ([args] (seq args))
+  ([x args] (cons x args))
+  ([x y args] (cons x (cons y args)))
+  ([x y z & args]
+   (cons x (cons y (apply list* z args)))))
+
 (defn str
   "Create a string representation of ``o``.
 
@@ -1381,7 +1390,8 @@
 (defn ^:inline false?
   "Return ``true`` if ``x`` is ``false``\\, otherwise ``false``\\."
   [x]
-  (and (boolean? x) (operator/is- x false)))
+  (let [v x]
+    (and (boolean? v) (operator/is- v false))))
 
 (def ^{:doc "Return ``true`` if ``o`` is a :external:py:class:`float`\\.
 
@@ -1563,9 +1573,10 @@
 (defn ^:inline seqable?
   "Return ``true`` if :lpy:fn:``seq`` is supported on``x``\\."
   [x]
-  (or (nil? x)
-      (instance? basilisp.lang.interfaces/ISeqable x)
-      (basilisp.lang.runtime/is-reiterable-iterable x)))
+  (let [v x]
+    (or (nil? v)
+        (instance? basilisp.lang.interfaces/ISeqable v)
+        (basilisp.lang.runtime/is-reiterable-iterable v))))
 
 (defn ^:inline sequential?
   "Return ``true`` if ``x`` implements :py:class:`basilisp.lang.interfaces.ISequential`\\."
@@ -1595,7 +1606,8 @@
 (defn ^:inline true?
   "Return ``true`` if ``x`` is ``true``\\, otherwise ``false``\\."
   [x]
-  (and (boolean? x) (operator/is- x true)))
+  (let [v x]
+    (and (boolean? v) (operator/is- v true))))
 
 (defn ^:no-inline uuid?
   "Return ``true`` if ``x`` is a :external:py:class:`uuid.UUID`."
@@ -1665,7 +1677,8 @@
 (defn ^:inline supers
   "Return the direct and indirect superclasses and interfaces of ``cls`` as a set."
   [cls]
-  (set (python/filter #(not= cls %) (.-__mro__ cls))))
+  (let [v cls]
+    (set (python/filter #(not= v %) (.-__mro__ v)))))
 
 (defn ^:inline type
   "Return the type of ``x``\\."
@@ -1948,9 +1961,11 @@
 
   The ``type`` argument is ignored and is provided only for Clojure compatibility."
   ([size]
+   (when (neg? size)
+     (throw (python/ValueError "size must be non-negative" {:size size})))
    (operator/mul #py [nil] size))
   ([^:no-warn-when-unused type size]
-   (operator/mul #py [nil] size))
+   (make-array size))
   ([^:no-warn-when-unused type size & more-sizes]
    (let [final #py []]
      (loop [size size]
@@ -1968,10 +1983,13 @@
 
   This function does not coerce its argument and is provided for Clojure compatibility."
   ([size-or-seq]
-   (if (int? size-or-seq)
-     (make-array size-or-seq)
-     (to-array size-or-seq)))
+   (cond
+     (int? size-or-seq) (make-array size-or-seq)
+     (nil? size-or-seq) (make-array 0)
+     :else              (to-array size-or-seq)))
   ([size init-val-or-seq]
+   (when (nil? size)
+     (throw (python/ValueError "size must be an integer" {:size size})))
    (if (and (seqable? init-val-or-seq) (seq init-val-or-seq))
      (let [final #py []]
        (loop [arr-seq (seq init-val-or-seq)
@@ -2063,6 +2081,8 @@
 (def float-array object-array)
 (def double-array object-array)
 (def boolean-array object-array)
+(def char-array object-array)
+(def bytes-array object-array)
 
 (defn ^:inline booleans
   "Dummy cast to a Python list of booleans.
@@ -2268,7 +2288,7 @@
 
   For empty collections, returns ``nil``\\."
   [coll]
-  (when coll (.peek coll)))
+  (when-let [v coll] (.peek v)))
 
 (defn ^:inline pop
   "For a list or a queue, return a new list without the first element.
@@ -2277,7 +2297,7 @@
 
   If ``coll`` is empty, throw an exception."
   [coll]
-  (when coll (.pop coll)))
+  (when-let [v coll] (.pop v)))
 
 (defn reverse
   "Return a seq containing the elements in ``coll`` in reverse order. The returned
@@ -2694,6 +2714,7 @@
   ``(apply f args)``\\."
   [f]
   (fn
+    ([] (not (f)))
     ([x] (not (f x)))
     ([x y] (not (f x y)))
     ([x y z] (not (f x y z)))
@@ -3451,10 +3472,9 @@
               maps))))
 
 (defn merge-with
-  "Merge maps together from left to right as by :lpy:fn:`conj`. If a
-  duplicate key appears in a map, the resulting value of that key in
-  the merged result will be the result of calling ``(f current-val
-  next-val)``."
+  "Merge maps together from left to right as by :lpy:fn:`conj`. If a duplicate key
+  appears in a map, the resulting value of that key in the merged result will be the
+  result of calling ``(f current-val next-val)``."
   [f & maps]
   (when (some identity maps)
     (reduce* (fn [acc kv]
@@ -3463,7 +3483,8 @@
                  (if (contains? acc k)
                    (update acc k f v)
                    (assoc acc k v))))
-             (first maps) (apply concat (rest maps)))))
+             (first maps)
+             (apply concat (rest maps)))))
 
 (defn trampoline
   "Trampoline ``f`` with starting arguments. If ``f`` returns a function (as determined
@@ -8015,14 +8036,23 @@
      (with-meta (persistent! (transduce xform conj! (transient to) from)) (meta to))
      (transduce xform conj to from))))
 
+(defn ^:private preserving-reduced
+  [rf]
+  (fn [result input]
+    (let [ret (rf result input)]
+      (if (reduced? ret)
+        (reduced ret)
+        ret))))
+
 (defn cat
   "A transducer which concatenates input collections into the reduced result."
   [rf]
-  (fn
-    ([] (rf))
-    ([result] (rf result))
-    ([result input]
-     (reduce rf result input))))
+  (let [preserving-reduce-rf (preserving-reduced rf)]
+    (fn
+      ([] (rf))
+      ([result] (rf result))
+      ([result input]
+       (reduce preserving-reduce-rf result input)))))
 
 ;;;;;;;;;;;;;;;;;;;;;;;;;
 ;; Custom Data Readers ;;
