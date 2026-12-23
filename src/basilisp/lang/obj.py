@@ -40,6 +40,16 @@ class PrintSettings(TypedDict, total=False):
     print_readably: bool
 
 
+_DEFAULT_PRINT_SETTINGS: PrintSettings = {
+    "print_dup": PRINT_DUP,
+    "print_length": PRINT_LENGTH,
+    "print_level": PRINT_LEVEL,
+    "print_meta": PRINT_META,
+    "print_namespace_maps": PRINT_NAMESPACE_MAPS,
+    "print_readably": PRINT_READABLY,
+}
+
+
 def _dec_print_level(lvl: PrintCountSetting) -> PrintCountSetting:
     """Decrement the print level if it is numeric."""
     if isinstance(lvl, int):
@@ -260,17 +270,17 @@ def _lrepr_str(
 
 @lrepr.register(list)
 def _lrepr_py_list(o: list, **kwargs: Unpack[PrintSettings]) -> str:
-    return f"#py {seq_lrepr(o, '[', ']', **kwargs)}"
+    return f"#py {seq_lrepr(o, '[', ']', **cast(PrintSettings, {**_DEFAULT_PRINT_SETTINGS, **kwargs}))}"
 
 
 @lrepr.register(set)
 def _lrepr_py_set(o: set, **kwargs: Unpack[PrintSettings]) -> str:
-    return f"#py {seq_lrepr(o, '#{', '}', **kwargs)}"
+    return f"#py {seq_lrepr(o, '#{', '}', **cast(PrintSettings, {**_DEFAULT_PRINT_SETTINGS, **kwargs}))}"
 
 
 @lrepr.register(tuple)
 def _lrepr_py_tuple(o: tuple, **kwargs: Unpack[PrintSettings]) -> str:
-    return f"#py {seq_lrepr(o, '(', ')', **kwargs)}"
+    return f"#py {seq_lrepr(o, '(', ')', **cast(PrintSettings, {**_DEFAULT_PRINT_SETTINGS, **kwargs}))}"
 
 
 @lrepr.register(complex)
