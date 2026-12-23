@@ -1086,7 +1086,7 @@
   "Deliver the value ``v`` to the promise ``p``\\. If ``p`` already has a value, then a
   subsequent call to :lpy:fn:`deliver` for ``p`` will have no effect."
   [p v]
-  (.deliver p v))
+  (do (.deliver p v) p))
 
 ;;;;;;;;;;;;;
 ;; Futures ;;
@@ -1683,7 +1683,9 @@
 (defn ^:inline type
   "Return the type of ``x``\\."
   [x]
-  (python/type x))
+  (let [v x
+        m (meta v)]
+    (or (:type m) (python/type x))))
 
 ;;;;;;;;;;;;;;;;;;;
 ;; Type Coercion ;;
@@ -2700,10 +2702,14 @@
   ([end]
    (range 0 end))
   ([start end]
+   (when (or (nil? start) (nil? end))
+     (throw (python/TypeError "arguments must not be nil" [start end])))
    (lazy-seq
     (when (< start end)
       (cons start (range (inc start) end)))))
   ([start end step]
+   (when (or (nil? start) (nil? end) (nil? step))
+     (throw (python/TypeError "arguments must not be nil" [start end step])))
    (lazy-seq
     (when (or (and (>= step 0) (< start end))
               (and (< step 0) (> start end)))
@@ -4336,9 +4342,10 @@
   is ``nil`` or there are no more forms."
   [x & forms]
   (if (seq forms)
-    `(when-not (nil? ~x)
-       (let [result# (-> ~x ~(first forms))]
-         (some-> result# ~@(next forms))))
+    `(let [e# ~x]
+       (when-not (nil? e#)
+         (let [result# (-> e# ~(first forms))]
+           (some-> result# ~@(next forms)))))
     x))
 
 (defmacro some->>
@@ -4346,9 +4353,10 @@
   is ``nil`` or there are no more forms."
   [x & forms]
   (if (seq forms)
-    `(when-not (nil? ~x)
-       (let [result# (->> ~x ~(first forms))]
-         (some->> result# ~@(next forms))))
+    `(let [e# ~x]
+       (when-not (nil? e#)
+         (let [result# (->> e# ~(first forms))]
+           (some->> result# ~@(next forms)))))
     x))
 
 (defmacro cond->
