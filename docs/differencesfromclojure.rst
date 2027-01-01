@@ -164,6 +164,10 @@ basilisp.core
 
 - :lpy:fn:`basilisp.core/alter-var-root`: updates to a Var’s root via this function may not reflect in code that directly references the Var unless the Var is marked with ``^:redef`` metadata or declared as a dynamic variable. This is due to the :ref:`Direct Linking Optimization <direct_linking>` and differs with Clojure where such changes are always visible.
 
+- :lpy:fn:`basilisp.core/str` uses the Python string representation of exceptions.
+  For example, ``(str (Exception "abc"))`` returns ``"abc"``, whereas Clojure's ``(str (Exception. "abc"))`` includes the exception class.
+  To include the type when debugging in Basilisp, use ``(python/repr (Exception "abc"))``, which returns ``"Exception('abc')"``.
+
 .. _refs_and_transactions_differences:
 
 Refs and Transactions
